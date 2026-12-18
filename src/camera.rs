@@ -1,55 +1,44 @@
+//! Optional free-camera controls used by the `basic` example.
+
 use bevy::{input::mouse::MouseMotion, prelude::*};
 
+/// Drag the left mouse button to aim all 3D cameras.
 pub fn update_camera_look(
-    mut event_reader: EventReader<MouseMotion>,
-    mouse_input: Res<ButtonInput<MouseButton>>,
-    mut query: Query<(&mut Transform, &Camera3d)>,
+    mut motion: MessageReader<MouseMotion>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
 ) {
-    const MOUSE_SENSITIVITY: f32 = 2.0;
-
-   
-
-    // Accumulate mouse delta
-    let mut delta: Vec2 = Vec2::ZERO;
-    for event in event_reader.read() {
-        delta += event.delta;
-    }
-
-    if !mouse_input.pressed(MouseButton::Left) {
+    if !mouse.pressed(MouseButton::Left) {
+        motion.clear();
         return;
     }
-
-    // Apply to each camera with the CameraTag
-    for (mut transform, _) in query.iter_mut() {
-        // let rotation = transform.rotation;
-
-        let (mut yaw, mut pitch, _roll) = transform.rotation.to_euler(EulerRot::YXZ);
-
-        yaw -= delta.x / 180.0 * MOUSE_SENSITIVITY;
-        pitch -= delta.y / 180.0 * MOUSE_SENSITIVITY;
-        pitch = pitch.clamp(-std::f32::consts::PI / 2.0, std::f32::consts::PI / 2.0);
-
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+    let delta: Vec2 = motion.read().map(|event| event.delta).sum();
+    if delta == Vec2::ZERO {
+        return;
+    }
+    for mut transform in &mut cameras {
+        let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        transform.rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            yaw - delta.x * 0.004,
+            (pitch - delta.y * 0.004).clamp(-1.57, 1.57),
+            0.0,
+        );
     }
 }
 
+/// Fly forward or backward with W/S at six world units per second.
 pub fn update_camera_move(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut query: Query<(&mut Transform, &Camera3d)>,
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
 ) {
-    const MOVE_SPEED: f32 = 2.0; // You can adjust this value as needed
-
-    // Apply to each camera with the CameraTag
-    for (mut transform, _) in query.iter_mut() {
-        // Move the camera forward if W is pressed
-        if keyboard_input.pressed(KeyCode::KeyW) {
-            let forward = transform.forward();
-            transform.translation += forward * MOVE_SPEED;
-        }
-
-        if keyboard_input.pressed(KeyCode::KeyS) {
-            let forward = transform.forward();
-            transform.translation -= forward * MOVE_SPEED;
-        }
+    let direction = keys.pressed(KeyCode::KeyW) as i8 - keys.pressed(KeyCode::KeyS) as i8;
+    if direction == 0 {
+        return;
+    }
+    for mut transform in &mut cameras {
+        let forward = transform.forward();
+        transform.translation += forward * (direction as f32 * 6.0 * time.delta_secs());
     }
 }

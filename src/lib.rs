@@ -1,128 +1,90 @@
+//! Stylized Bevy water with depth-based color, shoreline froth and local currents.
+//! Register [`DegenToonWaterPlugin`] after Bevy's default plugins, then create a
+//! material with [`build_toon_water_material`] and a [`FlowField`]. Use a camera
+//! with `DepthPrepass` and `NormalPrepass` for shoreline and obstacle effects.
 
-use bevy::render::render_asset::RenderAssetUsages;
- 
-use toonwater_material::ToonWaterMaterial;
-use std::io::{Cursor, Read};
-use bevy::asset::load_internal_asset;
-use bevy::prelude::*;
-use bevy::image::{CompressedImageFormats, ImageLoader, ImageSampler, ImageType};
-pub mod toonwater_material;
+use bevy::{
+    asset::{RenderAssetUsages, load_internal_asset, uuid_handle},
+    image::{CompressedImageFormats, ImageSampler, ImageType},
+    prelude::*,
+};
+
 pub mod camera;
+mod flow;
+pub mod toonwater_material;
 
+pub use flow::{FlowField, WaterCurrent};
+pub use toonwater_material::{
+    ToonWaterMaterial, ToonWaterMaterialUniforms, build_toon_water_material,
+};
 
+pub(crate) const TOON_WATER_SHADER_HANDLE: Handle<Shader> =
+    uuid_handle!("00000000-0000-0000-3dac-2d7e2704e047");
+pub const DEFAULT_NOISE_MAP_HANDLE: Handle<Image> =
+    uuid_handle!("00000000-0000-0000-556a-1ec09a4a39ad");
+pub const DEFAULT_DISTORTION_MAP_HANDLE: Handle<Image> =
+    uuid_handle!("00000000-0000-0000-5965-bfbb54d51d26");
 
-
-
-
-
+/// Registers the material, shader and embedded linear noise textures.
 pub struct DegenToonWaterPlugin;
- 
+
 impl Plugin for DegenToonWaterPlugin {
     fn build(&self, app: &mut App) {
-
-         load_internal_asset!(
+        load_internal_asset!(
             app,
             TOON_WATER_SHADER_HANDLE,
-            "assets/toonwater.wgsl",
-            Shader::from_wgsl
+            "assets/toonwater.wesl",
+            Shader::from_wesl
         );
 
-          
-
-            // Load the image data into a byte vector
-        
-
-        // Load the image from the cursor
-        let noise_image = Image::from_buffer(
-            include_bytes!("assets/PerlinNoise.png"), 
-            ImageType::Format(ImageFormat::Png),
-            CompressedImageFormats::empty(), 
-            false,
-            ImageSampler::default(),
-            RenderAssetUsages::default() 
-        ).unwrap();
-
-        let distortion_image = Image::from_buffer(
-            include_bytes!("assets/WaterDistortion.png"), 
-            ImageType::Format(ImageFormat::Png),
-            CompressedImageFormats::empty(), 
-            false,
-            ImageSampler::default(),
-            RenderAssetUsages::default() 
-        ).unwrap();
-
- 
-
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-  
-        images.insert(& DEFAULT_NOISE_MAP_HANDLE, noise_image );
+        for (handle, bytes) in [
+            (
+                DEFAULT_NOISE_MAP_HANDLE,
+                include_bytes!("assets/PerlinNoise.png").as_slice(),
+            ),
+            (
+                DEFAULT_DISTORTION_MAP_HANDLE,
+                include_bytes!("assets/WaterDistortion.png").as_slice(),
+            ),
+        ] {
+            let image = Image::from_buffer(
+                bytes,
+                ImageType::Format(ImageFormat::Png),
+                CompressedImageFormats::empty(),
+                false,
+                ImageSampler::default(),
+                RenderAssetUsages::default(),
+            )
+            .expect("embedded water texture must be a valid PNG");
+            images
+                .insert(&handle, image)
+                .expect("valid embedded texture handle");
+        }
 
-        images.insert(& DEFAULT_DISTORTION_MAP_HANDLE, distortion_image );
-   
-
-         
-        app
-           
-            .add_plugins(MaterialPlugin::<toonwater_material::ToonWaterMaterial > {
-
-                 prepass_enabled: false,
-                ..default() 
-            })
-
-            .add_systems(Update, update_material_coord_scale)
-             
-            ;
-
+        app.add_plugins(MaterialPlugin::<ToonWaterMaterial>::default())
+            .add_systems(
+                PostUpdate,
+                update_material_coord_scale.after(TransformSystems::Propagate),
+            );
     }
 }
 
-pub(crate) const TOON_WATER_SHADER_HANDLE: Handle<Shader> =
-    Handle::weak_from_u128(4_443_976_952_151_597_127);
-
-
-
- 
-pub const DEFAULT_NOISE_MAP_HANDLE: Handle<Image> =
-    Handle::weak_from_u128(6_154_765_653_326_313_901);
-
-
-pub const DEFAULT_DISTORTION_MAP_HANDLE: Handle<Image> =
-    Handle::weak_from_u128(6_441_765_653_326_404_902);
-
- 
-
- fn update_material_coord_scale (
-
-
-    material_query: Query < ( &MeshMaterial3d<ToonWaterMaterial>, &GlobalTransform)  >,
-    mut materials: ResMut<Assets<ToonWaterMaterial>>
-){
-
-    for (mat_handle, global_xform) in material_query.iter(){
-
-
-
-        if let Some(  material) = materials.get_mut( mat_handle ){
-        
-            let translation = global_xform.translation();
-            let scale = global_xform.to_scale_rotation_translation().0;
-
-
-            let x = translation.x;
-            let y = translation.z;
-
-
-
-            let coord_offset = Vec2::new(x,y);
-            let coord_scale = Vec2::new(scale.x as f32, scale.z as f32);
-
-         
-            material.extension.custom_uniforms.coord_offset = coord_offset;
-            material.extension.custom_uniforms.coord_scale = coord_scale;
-
-
+fn update_material_coord_scale(
+    surfaces: Query<
+        (&MeshMaterial3d<ToonWaterMaterial>, &GlobalTransform),
+        Or<(
+            Changed<GlobalTransform>,
+            Changed<MeshMaterial3d<ToonWaterMaterial>>,
+        )>,
+    >,
+    mut materials: ResMut<Assets<ToonWaterMaterial>>,
+) {
+    for (handle, transform) in &surfaces {
+        if let Some(mut material) = materials.get_mut(handle) {
+            let uniforms = &mut material.extension.custom_uniforms;
+            uniforms.coord_offset = transform.translation().xz();
+            uniforms.coord_scale = transform.to_scale_rotation_translation().0.xz();
         }
-
     }
-
- }
+}

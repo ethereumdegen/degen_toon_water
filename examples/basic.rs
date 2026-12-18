@@ -1,277 +1,133 @@
-//! This example demonstrates the built-in 3d shapes in Bevy.
-//! The scene includes a patterned texture and a rotation for visualizing the normals and UVs.
+//! Space: toggle currents. F: toggle shoreline foam. Drag to look; W/S to fly.
 
-use bevy::core_pipeline::prepass::NormalPrepass;
-use std::f32::consts::PI;
-
-  
-use bevy::asset::{AssetPath, LoadedFolder};
-use bevy::core_pipeline::prepass::DepthPrepass;
-//use bevy::pbr::{ExtendedMaterial, OpaqueRendererMethod};
-use bevy::{gltf::GltfMesh, utils::HashMap};
-
-//use bevy::gltf::Gltf;
- 
-
-use bevy::core_pipeline::bloom::{Bloom, BloomSettings};
-
-use bevy::core_pipeline::tonemapping::Tonemapping;
-
-use bevy::{core_pipeline::bloom::BloomCompositeMode, prelude::*};
- 
-
- 
-use degen_toon_water::toonwater_material::{build_toon_water_material,  ToonWaterMaterial};
- 
-  
-use degen_toon_water:: DegenToonWaterPlugin; 
-use degen_toon_water::camera;
-
+use bevy::{
+    core_pipeline::prepass::{DepthPrepass, NormalPrepass},
+    light::NotShadowCaster,
+    prelude::*,
+    render::storage::ShaderBuffer,
+};
+use degen_toon_water::{
+    DegenToonWaterPlugin, FlowField, ToonWaterMaterial, ToonWaterMaterialUniforms, WaterCurrent,
+    build_toon_water_material, camera,
+};
 
 fn main() {
     App::new()
-
-
-       // .insert_resource(BuiltVfxResource::default())
-        .insert_resource(AssetLoadingResource::default())
-        .insert_resource(FolderLoadingResource::default())
-       //  .init_state::<LoadingState>()
-        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()))
-        //.add_plugins(bevy_obj::ObjPlugin)
-
-
-        .add_plugins( DegenToonWaterPlugin )
-
-
-       //  .add_systems(Update, update_load_folders)
-  
-        
+        .add_plugins((DefaultPlugins, DegenToonWaterPlugin))
         .add_systems(Startup, setup)
-        .add_systems(Update, camera::update_camera_look)
-        .add_systems(Update, camera::update_camera_move)
-
+        .add_systems(
+            Update,
+            (
+                toggle_water,
+                camera::update_camera_look,
+                camera::update_camera_move,
+            ),
+        )
         .run();
 }
- 
 
- 
-
-
-
-#[derive(Resource, Default)]
-  struct AssetLoadingResource {
-    texture_handles_map: HashMap<String, Handle<Image>>,
-    
- 
+fn currents() -> [WaterCurrent; 2] {
+    // The reaches overlap around the central rocks. World XZ velocity is
+    // independent of the orientation of each volume.
+    [-1.0, 1.0].map(|side| {
+        WaterCurrent::new(
+            Transform::from_xyz(0.0, 0.0, side * 6.0)
+                .with_rotation(Quat::from_rotation_y(side * 0.18))
+                .with_scale(Vec3::new(10.0, 2.0, 19.0)),
+            Vec2::new(side * 0.6, 3.4),
+        )
+    })
 }
-
-
-#[derive(Resource, Default)]
-  struct FolderLoadingResource {
-   
-
-    textures_folder_handle: Handle<LoadedFolder>,
-   
-
-}
-
-/*
-#[derive(Event)]
-pub enum LoadStateEvent {
-
-    FundamentalAssetsLoaded 
-
-}
-
-*/
- 
-
 
 fn setup(
     mut commands: Commands,
-    asset_server: ResMut<AssetServer>,
- 
-
-    mut folder_loading_resource: ResMut<FolderLoadingResource>,
-
     mut meshes: ResMut<Assets<Mesh>>,
-    
     mut materials: ResMut<Assets<StandardMaterial>>,
-
-    mut toon_water_materials: ResMut<Assets<ToonWaterMaterial>>,
-     
+    mut water_materials: ResMut<Assets<ToonWaterMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    /*
-
-             Simulate our bevy asset loader with 'asset_loading_resource'
-    */
-
-    
-
-    let mut water_material = build_toon_water_material (  );
-
-    //you can configure the water easily like this 
-    water_material.extension.custom_uniforms.noise_map_scale = 2.0;
-    water_material.extension.custom_uniforms.surface_noise_cutoff = 0.84; //foaminess 
-
-  
-    let toon_water_material_handle = toon_water_materials.add( water_material );
- 
- 
+    let mut river = build_toon_water_material(FlowField::new(&mut buffers, currents()));
+    river.extension.custom_uniforms = ToonWaterMaterialUniforms::river();
     commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(1.0, 1.0))),
+        MeshMaterial3d(water_materials.add(river)),
+        Transform::from_scale(Vec3::new(24.0, 1.0, 80.0)),
+        NotShadowCaster,
+    ));
 
-        Transform::from_xyz(8.0, 16.0, 8.0),
-        PointLight {
-            intensity: 2000.0,
-            range: 100.,
-            shadows_enabled: false,
+    // Opaque geometry provides the depth gradient and shoreline contacts.
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(24.0, 1.0, 80.0))),
+        MeshMaterial3d(materials.add(Color::srgb(0.35, 0.35, 0.23))),
+        Transform::from_xyz(0.0, -2.3, 0.0),
+    ));
+    let bank = meshes.add(Cuboid::new(26.0, 2.0, 80.0));
+    let sand = materials.add(Color::srgb(0.86, 0.68, 0.44));
+    for side in [-1.0, 1.0] {
+        commands.spawn((
+            Mesh3d(bank.clone()),
+            MeshMaterial3d(sand.clone()),
+            Transform::from_xyz(side * 16.5, 0.9, 0.0)
+                .with_rotation(Quat::from_rotation_z(side * 0.18)),
+        ));
+    }
+
+    let rock = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
+    let stone = materials.add(Color::srgb(0.40, 0.39, 0.43));
+    for (x, y, z, scale) in [
+        (-3.6, -0.1, -3.0, Vec3::new(1.8, 1.2, 1.3)),
+        (-2.2, -0.1, -2.0, Vec3::new(0.6, 0.5, 0.6)),
+        (0.4, -0.3, 0.2, Vec3::new(1.1, 1.3, 0.9)),
+        (1.6, -0.2, 0.4, Vec3::new(0.5, 0.6, 0.6)),
+        (4.6, -0.3, 3.6, Vec3::new(1.4, 0.9, 1.2)),
+        (-1.4, -0.9, 3.5, Vec3::new(1.3, 0.8, 1.1)),
+    ] {
+        commands.spawn((
+            Mesh3d(rock.clone()),
+            MeshMaterial3d(stone.clone()),
+            Transform::from_xyz(x, y, z).with_scale(scale),
+        ));
+    }
+
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: true,
+            illuminance: light_consts::lux::OVERCAST_DAY,
             ..default()
-        }
-
-  ));
-
-     commands.insert_resource(AmbientLight {
-        color: LinearRgba::new(1.0,1.0,1.0,1.0).into(),
-        brightness: 4000.0,
-    });
-
-    // Water Plane
-    // To scale the water plane, be sure to only adjust the scale. If you adjust the mesh vertex size, the shader may not scale properly.
+        },
+        Transform::from_xyz(-6.0, 7.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
     commands.spawn((
-
-
-         Mesh3d(   meshes.add(Plane3d::default().mesh().size(1.0, 1.0))  ), 
-         MeshMaterial3d( toon_water_material_handle ) ,
-         Transform::from_scale( (5000.0,2.0,5000.0).into()  ),
-
-  ));
-
-
-
-
-
-    commands.spawn(  (
-
-
-
-            Mesh3d(   meshes.add(Cuboid::new(555.0, 1.0, 555.0))  ), 
-            MeshMaterial3d (  materials.add(StandardMaterial {
-                base_color: Color::srgb(0.1,0.1,0.1).into(),
-                ..Default::default()
-            }  )) ,
-
-            Transform::from_xyz(0.0, -7.0, 0.0),
-       
-    ) );
-
-
-
-    commands.spawn(
-
-
-        (
-
-            Mesh3d(   meshes.add(Cuboid::new(1.0, 7.0, 1.0))  ), 
-            MeshMaterial3d (  materials.add(StandardMaterial {
-            base_color: Color::srgb(0.6,0.6,0.6).into(),
-            ..Default::default()
-                } )) ,
-
-             Transform::from_xyz(0.0, 0.2, 0.0),
-            )
-
-       );
-
-
-    //cube just under water surface but parallel
-    commands.spawn(
-
-
-
-        (
-
-
-             Mesh3d(  meshes.add(Cuboid::new(1.0, 1.0, 1.0))  ), 
-            MeshMaterial3d (  materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.6,0.6,0.6).into(),
-                    ..Default::default()
-                } )) ,
-
-             Transform::from_xyz(-4.0, -1.0, -8.0),
-            )
-
- 
-
-      );
-
-
-       commands.spawn(
-
-
-
-        (
-
-
-             Mesh3d( meshes.add(Torus::new(5.0, 4.0 )) ), 
-            MeshMaterial3d (  materials.add(StandardMaterial {
-                base_color: Color::srgb(0.6,0.6,0.6).into(),
-                ..Default::default()
-            } )) ,
-
-             Transform::from_xyz(0.0, -0.2, 0.0)
-            )
-
- 
-
-      );
-
- 
-
-         commands.spawn(
-
-
-
-        (
-
-
-             Mesh3d( meshes.add(Torus::new(1.0, 1.0 )) ), 
-            MeshMaterial3d (  materials.add(StandardMaterial {
-                  base_color: Color::srgb(0.6,0.6,0.6).into(),
-                ..Default::default()
-            } )) ,
-
-             Transform::from_xyz(2.0, -0.6, 2.0),
-            )
-
- 
-
-      );
-
- 
- 
-
-
-    commands.spawn((
-        Camera3d::default() , 
-        Camera {
-                hdr: true, // 
-                ..default()
-            },
-           Tonemapping::TonyMcMapface,
-            Transform::from_xyz(0.0, 6., 12.0)
-                .looking_at(Vec3::new(0., 1., 0.), Vec3::Y),
-           
-        
-
-      
-      //  BloomSettings::default(), // 2. Enable bloom for the camera
-
-         Bloom::OLD_SCHOOL,
+        Camera3d::default(),
         DepthPrepass,
-        NormalPrepass,  //needed for water ! 
-       
+        NormalPrepass,
+        Transform::from_xyz(3.2, 6.4, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
- 
 
- 
+fn toggle_water(
+    keys: Res<ButtonInput<KeyCode>>,
+    surface: Single<&MeshMaterial3d<ToonWaterMaterial>>,
+    mut materials: ResMut<Assets<ToonWaterMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut still: Local<bool>,
+) {
+    if keys.just_pressed(KeyCode::Space) {
+        *still = !*still;
+        let river = &materials.get(*surface).unwrap().extension;
+        if *still {
+            river.update_flows(&mut buffers, []);
+        } else {
+            river.update_flows(&mut buffers, currents());
+        }
+    }
+    if keys.just_pressed(KeyCode::KeyF) {
+        let mut material = materials.get_mut(*surface).unwrap();
+        let width = &mut material.extension.custom_uniforms.shoreline_width;
+        *width = if *width > 0.0 {
+            0.0
+        } else {
+            ToonWaterMaterialUniforms::river().shoreline_width
+        };
+    }
+}
