@@ -5,17 +5,56 @@ use crate::{
     WaterCurrent, flow::write_currents,
 };
 use bevy::{
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     reflect::TypePath,
     render::{
-        render_resource::{AsBindGroup, ShaderType},
+        render_resource::{
+            AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+        },
         storage::ShaderBuffer,
     },
     shader::ShaderRef,
 };
 
 pub type ToonWaterMaterial = ExtendedMaterial<StandardMaterial, ToonWaterMaterialBase>;
+
+/// Switch shading without rebuilding the mesh, material or current field.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum WaterQuality {
+    /// Original toon gradient, moving foam, glints and current streaks.
+    #[default]
+    Low,
+    /// Wind-driven waves, clearer riverbeds and view-dependent highlights.
+    High,
+}
+
+/// High quality sky reflection and two independently colored light trails.
+/// Supply unit world-space directions *toward* the sun and moon. Colors are
+/// linear HDR; a black glint disables that light. No scene lights are required.
+#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+pub struct WaterLighting {
+    pub sky: Vec3,
+    pub sun: Vec3,
+    pub moon: Vec3,
+    pub sun_glint: Vec3,
+    pub moon_glint: Vec3,
+}
+
+impl Default for WaterLighting {
+    fn default() -> Self {
+        Self {
+            sky: Vec3::new(0.233, 0.492, 0.711),
+            sun: Vec3::new(0.0, 0.8, -0.6),
+            moon: Vec3::new(0.0, -0.8, 0.6),
+            sun_glint: Vec3::new(3.1, 2.85, 2.18),
+            moon_glint: Vec3::ZERO,
+        }
+    }
+}
 
 /// Build translucent, double-sided water using the embedded noise textures.
 /// Pass [`FlowField::still`] for water without directional currents.
@@ -30,6 +69,8 @@ pub fn build_toon_water_material(flows: FlowField) -> ToonWaterMaterial {
         },
         extension: ToonWaterMaterialBase {
             custom_uniforms: default(),
+            quality: default(),
+            lighting: default(),
             flows: flows.0,
             surface_noise_texture: Some(DEFAULT_NOISE_MAP_HANDLE),
             surface_distortion_texture: Some(DEFAULT_DISTORTION_MAP_HANDLE),
@@ -118,7 +159,11 @@ impl ToonWaterMaterialUniforms {
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
+#[bind_group_data(WaterQuality)]
 pub struct ToonWaterMaterialBase {
+    pub quality: WaterQuality,
+    #[uniform(106)]
+    pub lighting: WaterLighting,
     #[uniform(100)]
     pub custom_uniforms: ToonWaterMaterialUniforms,
     #[texture(101)]
@@ -148,8 +193,28 @@ impl ToonWaterMaterialBase {
     }
 }
 
+impl From<&ToonWaterMaterialBase> for WaterQuality {
+    fn from(material: &ToonWaterMaterialBase) -> Self {
+        material.quality
+    }
+}
+
 impl MaterialExtension for ToonWaterMaterialBase {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Handle(TOON_WATER_SHADER_HANDLE)
+    }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data == WaterQuality::High
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader = crate::OCEAN_SHADER_HANDLE;
+        }
+        Ok(())
     }
 }

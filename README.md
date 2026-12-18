@@ -11,7 +11,7 @@ From the repository, run `cargo run --example basic`. **Space** switches the riv
 ```toml
 [dependencies]
 bevy = "0.20.1"
-degen_toon_water = "0.20.0"
+degen_toon_water = "0.21.0"
 ```
 
 Register `DegenToonWaterPlugin` after `DefaultPlugins`. Add `DepthPrepass` and `NormalPrepass` to the viewing camera. Here is a minimal setup with a sloping, opaque lake bed:
@@ -67,6 +67,24 @@ fn setup(
 ```
 
 Scale a unit plane using `Transform` so the plugin can match the noise to its size and position. Use a distinct material asset per differently transformed surface. Without the depth prepass the water uses its deep color and has no contact fringe. The normal prepass adds extra foam against steep surfaces. A renderer with fragment storage buffers is required (not WebGL2).
+
+## Water quality
+
+Press **Q** in the example to switch quality. `WaterQuality::Low` is the original shader and the default. `High` adds moving wave normals and directional light trails, with smaller ripples and a clearer bed inside currents. Both use the same water level, depth palette and flow volumes. Switch on an existing material without rebuilding the mesh:
+
+```rust
+use degen_toon_water::{WaterLighting, WaterQuality};
+
+lake.extension.quality = WaterQuality::High;
+lake.extension.lighting = WaterLighting {
+    sky: Vec3::new(0.86, 0.25, 0.105),
+    sun: Vec3::NEG_X,
+    sun_glint: Vec3::new(12.0, 6.9, 2.1),
+    ..default()
+};
+```
+
+Set `sun` and `moon` to unit world-space directions **toward** the lights. The glints follow those directions as the camera turns. Animate `sky`, `sun_glint` and `moon_glint` in linear RGB alongside your sky. Black disables a trail. High uses the depth prepass for transparency and shore contacts; Low also supports normal-prepass obstacle foam.
 
 ## Currents
 

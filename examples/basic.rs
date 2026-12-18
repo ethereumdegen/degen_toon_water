@@ -1,4 +1,4 @@
-//! Space: toggle currents. F: toggle shoreline foam. Drag to look; W/S to fly.
+//! Q: water quality. Space: currents. F: shoreline foam. Drag to look; W/S to fly.
 
 use bevy::{
     core_pipeline::prepass::{DepthPrepass, NormalPrepass},
@@ -8,7 +8,7 @@ use bevy::{
 };
 use degen_toon_water::{
     DegenToonWaterPlugin, FlowField, ToonWaterMaterial, ToonWaterMaterialUniforms, WaterCurrent,
-    build_toon_water_material, camera,
+    WaterQuality, build_toon_water_material, camera,
 };
 
 fn main() {
@@ -112,6 +112,13 @@ fn toggle_water(
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut still: Local<bool>,
 ) {
+    if keys.just_pressed(KeyCode::KeyQ) {
+        let mut material = materials.get_mut(*surface).unwrap();
+        material.extension.quality = match material.extension.quality {
+            WaterQuality::Low => WaterQuality::High,
+            WaterQuality::High => WaterQuality::Low,
+        };
+    }
     if keys.just_pressed(KeyCode::Space) {
         *still = !*still;
         let river = &materials.get(*surface).unwrap().extension;

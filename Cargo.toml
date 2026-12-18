@@ -1,6 +1,6 @@
 [package]
 name = "degen_toon_water"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 license = "MIT"
 description = "Stylized Bevy water with depth gradients, shoreline foam, shadows and oriented currents"
@@ -11,6 +11,7 @@ exclude = ["/assets/", "/src/assets/PerlinNoise_old.png"]
 
 [dependencies]
 bevy = { version = "0.20.1", features = ["tga", "png"] }
+serde = { version = "1", features = ["derive"] }
 
 [profile.dev]
 debug = 0

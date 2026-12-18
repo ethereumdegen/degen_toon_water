@@ -4,7 +4,7 @@
 //! with `DepthPrepass` and `NormalPrepass` for shoreline and obstacle effects.
 
 use bevy::{
-    asset::{RenderAssetUsages, load_internal_asset, uuid_handle},
+    asset::{RenderAssetUsages, uuid_handle},
     image::{CompressedImageFormats, ImageSampler, ImageType},
     prelude::*,
 };
@@ -15,11 +15,13 @@ pub mod toonwater_material;
 
 pub use flow::{FlowField, WaterCurrent};
 pub use toonwater_material::{
-    ToonWaterMaterial, ToonWaterMaterialUniforms, build_toon_water_material,
+    ToonWaterMaterial, ToonWaterMaterialUniforms, WaterLighting, WaterQuality,
+    build_toon_water_material,
 };
 
 pub(crate) const TOON_WATER_SHADER_HANDLE: Handle<Shader> =
     uuid_handle!("00000000-0000-0000-3dac-2d7e2704e047");
+const OCEAN_SHADER_HANDLE: Handle<Shader> = uuid_handle!("cc2caa4c-308a-47f3-9527-9f6290d87674");
 pub const DEFAULT_NOISE_MAP_HANDLE: Handle<Image> =
     uuid_handle!("00000000-0000-0000-556a-1ec09a4a39ad");
 pub const DEFAULT_DISTORTION_MAP_HANDLE: Handle<Image> =
@@ -30,12 +32,25 @@ pub struct DegenToonWaterPlugin;
 
 impl Plugin for DegenToonWaterPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(
-            app,
-            TOON_WATER_SHADER_HANDLE,
-            "assets/toonwater.wesl",
-            Shader::from_wesl
-        );
+        // Use stable WESL module names so High can import the same flow field
+        // and surface bindings from Low even in a versioned Cargo directory.
+        let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+        for (handle, source, path) in [
+            (
+                TOON_WATER_SHADER_HANDLE,
+                include_str!("assets/toonwater.wesl"),
+                "embedded://degen_toon_water/shaders/toonwater.wesl",
+            ),
+            (
+                OCEAN_SHADER_HANDLE,
+                include_str!("assets/ocean.wesl"),
+                "embedded://degen_toon_water/shaders/ocean.wesl",
+            ),
+        ] {
+            shaders
+                .insert(handle.id(), Shader::from_wesl(source, path))
+                .expect("valid embedded shader handle");
+        }
 
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
         for (handle, bytes) in [
